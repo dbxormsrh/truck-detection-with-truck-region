@@ -1,0 +1,18 @@
+{
+  "model_path": "../../best.pt",
+  "mask_root": "../truck_region_generator/results/20261130_150747_388405",
+  "inference": {
+    "device": "0",
+    "conf": 0.25,
+    "iou": 0.7,
+    "imgsz": 640,
+    "max_det": 300,
+    "classes": null
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8000,
+    "max_upload_mb": 15,
+    "max_image_pixels": 16000000
+  }
+}

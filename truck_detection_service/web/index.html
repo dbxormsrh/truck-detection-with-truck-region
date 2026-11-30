@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Truck Detection System</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="layout">
+    <header class="header"><div class="eyebrow">TOLLGATE CCTV · RESEARCH DEMO</div><h1>Truck Detection System</h1><p>Truck Region 기반 선택적 화물차 재탐지</p></header>
+    <section class="panel" aria-labelledby="input-title">
+      <h2 id="input-title">Input</h2>
+      <form id="detect-form">
+        <div class="fields">
+          <label class="file-field">CCTV Image<input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" required></label>
+          <label>IC<select id="ic" name="ic" required disabled></select></label>
+          <label>Lane<select id="lane" name="lane" required disabled></select></label>
+          <button id="submit" type="submit" disabled>Detect Truck</button>
+        </div>
+      </form>
+      <p id="notice" class="notice" role="status">Loading available IC-Lane combinations…</p>
+    </section>
+    <section id="results" class="panel" hidden aria-labelledby="result-title">
+      <div class="result-header"><div><h2 id="result-title">Detection Result</h2><p id="camera-info" class="muted"></p></div><span id="status" class="status"></span></div>
+      <div class="metrics">
+        <div><span>Baseline</span><strong id="baseline-status">—</strong><small id="baseline-time"></small></div>
+        <div><span>Baseline + Truck Region</span><strong id="final-status">—</strong><small id="retry-time"></small></div>
+        <div><span>Total processing time</span><strong id="total-time">—</strong><small>Server detection process</small></div>
+      </div>
+      <div id="result-grid" class="result-grid"></div>
+      <h3>Final detections</h3>
+      <div class="table-wrap"><table><thead><tr><th>Class</th><th>Confidence</th><th>Bounding Box (xyxy)</th></tr></thead><tbody id="detection-table"></tbody></table></div>
+    </section>
+    <footer>Baseline → Background Subtraction → Re-Detection (only on failure) <a href="/docs">REST API documentation</a></footer>
+  </main>
+</body>
+</html>

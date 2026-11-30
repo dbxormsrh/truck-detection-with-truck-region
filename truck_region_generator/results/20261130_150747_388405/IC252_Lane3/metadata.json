@@ -1,0 +1,63 @@
+{
+  "ic": 252,
+  "lane": 3,
+  "image_shape": [
+    1400,
+    1400
+  ],
+  "day_images": [  # 20 images are used
+  ],
+  "night_images": [ # 20 images are used
+  ],
+  "lane_estimation_image": "/Image/Path/used_to_estimate_lanes",
+  "lane_info": {
+    "first_line": {
+      "degree": 133,
+      "a": 1.0723687100246828,
+      "b": -65.81290645398576,
+      "vote": 458
+    },
+    "second_line": {
+      "degree": 124,
+      "a": 1.4825609685127408,
+      "b": 787.4042557097808,
+      "vote": 299
+    },
+    "left_line": {
+      "degree": 124,
+      "a": 1.4825609685127408,
+      "b": 787.4042557097808,
+      "vote": 299
+    },
+    "right_line": {
+      "degree": 133,
+      "a": 1.0723687100246828,
+      "b": -65.81290645398576,
+      "vote": 458
+    },
+    "first_search_region": [
+      700,
+      1400
+    ],
+    "second_search_region": [
+      0,
+      700
+    ],
+    "search_top": 700,
+    "slope_range": [
+      91,
+      135
+    ],
+    "slope_step": 1
+  },
+  "lane_region_info": {
+    "bottom_lane_width": 953.433595249161,
+    "expand_height": 1089.6383945704697,
+    "expanded_first_line": {
+      "a": 1.0723687100246828,
+      "b": -1155.4513010244555
+    }
+  },
+  "pair_count": 780,
+  "truck_region_grid_count": 29
+}

@@ -1,0 +1,39 @@
+{
+  "dataset_csv": "dataset.csv",
+  "output_dir": "results",
+  "entropy_based_truck_region": {
+    "grid_size": 8,
+    "border_grids": 1,
+    "diff_quantile": [
+      50,
+      100
+    ],
+    "freq_quantile": [
+      50,
+      100
+    ],
+    "close_kernel": 3
+  },
+  "lane_estimation": {
+    "kernel_size": 51,
+    "penalty_mag": 1,
+    "lane_roi_region_ratio": 0.5,
+    "lane_candidate_pixel_ratio": 20,
+    "angle_min": 45,
+    "angle_max": 89,
+    "angle_step": 1,
+    "clahe_clip_limit": 40.0,
+    "clahe_tile_grid_size": [
+      8,
+      8
+    ]
+  },
+  "lane_based_truck_region": {
+    "lane_width_m": 3.5,
+    "truck_height_m": 4.0
+  },
+  "truck_region": {
+    "extend_steps": 1,
+    "truck_min_coverage": 0.5
+  }
+}
