@@ -54,11 +54,11 @@ A browser-based interface communicates with a FastAPI server through a REST API.
 
 ### Image Input
 
-![Web interface for image upload and IC-Lane selection](examples/1.webp)
+![Web interface for image upload and IC-Lane selection](examples/1.png)
 
 ### Detection Result
 
-![Baseline detection result with truck and cargo bounding boxes](examples/2.webp)
+![Baseline detection result with truck and cargo bounding boxes](examples/2.png)
 
 The example above shows a successful baseline detection. Since objects were detected during the first inference, re-detection was not required.
 
