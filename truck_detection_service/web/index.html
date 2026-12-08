@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Truck Detection System</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=__ASSET_VERSION__">
+  <script src="/static/app.js?v=__ASSET_VERSION__" defer></script>
 </head>
 <body>
   <main class="layout">
@@ -13,17 +13,23 @@
     <section class="panel" aria-labelledby="input-title">
       <h2 id="input-title">Input</h2>
       <form id="detect-form">
+        <label class="region-toggle"><input type="checkbox" id="use-truck-region" name="use_truck_region" value="true"> Use Truck Region</label>
         <div class="fields">
           <label class="file-field">CCTV Image<input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" required></label>
           <label>IC<select id="ic" name="ic" required disabled></select></label>
           <label>Lane<select id="lane" name="lane" required disabled></select></label>
-          <button id="submit" type="submit" disabled>Detect Truck</button>
+          <button id="submit" type="submit" disabled>탐지 및 비과적 판단</button>
         </div>
       </form>
       <p id="notice" class="notice" role="status">Loading available IC-Lane combinations…</p>
     </section>
     <section id="results" class="panel" hidden aria-labelledby="result-title">
       <div class="result-header"><div><h2 id="result-title">Detection Result</h2><p id="camera-info" class="muted"></p></div><span id="status" class="status"></span></div>
+      <div class="classification" role="status">
+        <span>비과적 판단</span>
+        <strong id="non-overload-status">—</strong>
+        <p id="non-overload-detail"></p>
+      </div>
       <div class="metrics">
         <div><span>Baseline</span><strong id="baseline-status">—</strong><small id="baseline-time"></small></div>
         <div><span>Baseline + Truck Region</span><strong id="final-status">—</strong><small id="retry-time"></small></div>
