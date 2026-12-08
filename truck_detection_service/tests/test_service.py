@@ -1,4 +1,5 @@
 import base64
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ class Boxes:
 
 
 class FakeModel:
+    names = dict(enumerate(['cargo', 'cargo_type', 'dump_type', 'van_type', 'special purpose', 'special equipment']))
     def __init__(self, outcomes): self.outcomes = iter(outcomes); self.calls = []
     def predict(self, source, **kwargs):
         self.calls.append(source.copy())
@@ -39,13 +41,15 @@ def setup(tmp_path):
     for name in ['IC252_Lane1','IC252_Lane3','IC253_Lane2']:
         folder=tmp_path / name; folder.mkdir(); np.save(folder / 'truck_region.npy', mask)
     config={'mask_root':str(tmp_path),'model_path':'unused.pt','inference':{'conf':0.25,'classes':None},'server':{'max_upload_mb':1,'max_image_pixels':10000}}
+    defaults = json.loads((Path(__file__).resolve().parents[1] / 'config.json').read_text())
+    config.update({key: defaults[key] for key in ('model_classes', 'non_overload')})
     img=np.full((24,32,3), 175, np.uint8)
     return config, mask, img
 
 
 def post(client, image, ic=252, lane=3):
     data=cv2.imencode('.png',image)[1].tobytes()
-    return client.post('/detect',files={'image':('test.png',data,'image/png')},data={'ic':ic,'lane':lane})
+    return client.post('/detect',files={'image':('test.png',data,'image/png')},data={'ic':ic,'lane':lane,'use_truck_region':'true'})
 
 
 @pytest.mark.parametrize('outcomes,detected,attempted', [([True],True,False),([False,True],True,True),([False,False],False,True)])

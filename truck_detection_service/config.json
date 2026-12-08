@@ -14,5 +14,30 @@
     "port": 8000,
     "max_upload_mb": 15,
     "max_image_pixels": 16000000
+  },
+  "model_classes": {
+    "0": "cargo",
+    "1": "cargo_type",
+    "2": "dump_type",
+    "3": "van_type",
+    "4": "special purpose",
+    "5": "special equipment"
+  },
+  "non_overload": {
+    "production_policy": "class_based",
+    "policies": {
+      "class_based": {
+        "required_any_class_ids": [
+          1,
+          2,
+          4,
+          5
+        ],
+        "excluded_class_ids": [
+          0,
+          3
+        ]
+      }
+    }
   }
 }

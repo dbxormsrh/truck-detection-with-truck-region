@@ -1,7 +1,8 @@
-"""FastAPI REST service and same-origin web demo."""
+"""Production FastAPI server; core algorithms are shared independently."""
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,7 +13,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from detector import MaskStore, TruckDetector
+if __package__:
+    from .core.detector import MaskStore, TruckDetector
+    from .core.service import DetectionService, CameraNotFoundError, create_policy, validate_model_classes
+else:
+    from core.detector import MaskStore, TruckDetector
+    from core.service import DetectionService, CameraNotFoundError, create_policy, validate_model_classes
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -31,13 +37,18 @@ def load_config():
 
 
 def create_app(config=None, model_factory=load_model):
-    config = config if config is not None else load_config()
+    config = deepcopy(config if config is not None else load_config())
+    policy = create_policy(config)
 
     @asynccontextmanager
     async def lifespan(app):
-        app.state.masks = MaskStore((BASE_DIR / config["mask_root"]).resolve())
+        masks = MaskStore((BASE_DIR / config["mask_root"]).resolve())
         model = model_factory((BASE_DIR / config["model_path"]).resolve())
-        app.state.detector = TruckDetector(model, config["inference"])
+        validate_model_classes(model, config)
+        detector = TruckDetector(model, config["inference"])
+        app.state.masks = masks
+        app.state.detector = detector
+        app.state.service = DetectionService(detector, masks, policy)
         yield
 
     app = FastAPI(title="Truck Detection System", lifespan=lifespan)
@@ -51,18 +62,24 @@ def create_app(config=None, model_factory=load_model):
     def cameras(request: Request):
         return {"cameras": request.app.state.masks.cameras()}
 
-    @app.post("/detect")
-    async def detect(request: Request, image: UploadFile = File(...), ic: int = Form(...), lane: int = Form(...)):
+    async def process_request(request, image, use_truck_region, ic, lane, *, classify):
         try:
-            mask = request.app.state.masks.get(ic, lane)
-            if mask is None:
-                raise HTTPException(404, "Truck Region not found for this IC-Lane.")
+            # Camera values are intentionally ignored while the feature is off,
+            # including malformed values sent by older/custom clients.
+            if use_truck_region:
+                try:
+                    ic, lane = int(ic), int(lane)
+                except (ValueError, TypeError):
+                    raise HTTPException(422, "IC and Lane are required integers when use_truck_region=true")
+            else:
+                ic = lane = None
             limit = int(config["server"]["max_upload_mb"] * 1024 * 1024)
             data = await image.read(limit + 1)
             if len(data) > limit:
                 raise HTTPException(413, "Image exceeds upload size limit.")
             if not data:
                 raise HTTPException(400, "Empty image.")
+
             def process():
                 try:
                     decoded = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -72,13 +89,38 @@ def create_app(config=None, model_factory=load_model):
                     raise HTTPException(400, "Invalid or unsupported image.")
                 if decoded.shape[0] * decoded.shape[1] > config["server"]["max_image_pixels"]:
                     raise HTTPException(413, "Image exceeds pixel limit.")
-                if decoded.shape[:2] != mask.shape:
-                    raise HTTPException(422, f"Image resolution {decoded.shape[1]}x{decoded.shape[0]} does not match Truck Region {mask.shape[1]}x{mask.shape[0]}.")
-                result = request.app.state.detector.detect(decoded, mask)
+                service = request.app.state.service
+                try:
+                    if classify:
+                        return service.is_non_overload(decoded, use_truck_region, ic, lane)
+                    result = service.detect(decoded, use_truck_region, ic, lane)
+                except CameraNotFoundError as exc:
+                    raise HTTPException(404, str(exc)) from exc
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
                 return {"ic": ic, "lane": lane, **result}
             return await run_in_threadpool(process)
         finally:
             await image.close()
+
+    # String form fields allow ignoring IC/Lane entirely when disabled.
+    camera_schema = {"anyOf": [{"type": "integer"}, {"type": "null"}],
+                     "description": "Required only when use_truck_region=true; otherwise ignored"}
+
+    @app.post("/detect")
+    async def detect(request: Request, image: UploadFile = File(...),
+                     use_truck_region: bool = Form(False),
+                     ic: str | None = Form(None, json_schema_extra=camera_schema),
+                     lane: str | None = Form(None, json_schema_extra=camera_schema)):
+        return await process_request(request, image, use_truck_region, ic, lane, classify=False)
+
+    @app.post("/is_non_overload", response_model=bool)
+    async def is_non_overload(request: Request, image: UploadFile = File(...),
+                              use_truck_region: bool = Form(False),
+                              ic: str | None = Form(None, json_schema_extra=camera_schema),
+                              lane: str | None = Form(None, json_schema_extra=camera_schema)):
+        """False means unclassified, not confirmed overload. Policy is server-configured."""
+        return await process_request(request, image, use_truck_region, ic, lane, classify=True)
 
     return app
 
