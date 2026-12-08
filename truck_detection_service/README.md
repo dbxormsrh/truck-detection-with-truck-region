@@ -164,7 +164,9 @@ Truck Region 체크박스 기본값은 OFF다. OFF에서는 IC/Lane 선택이 �
 
 웹의 **탐지 및 비과적 판단** 버튼은 `/is_non_overload`에 한 번 요청하여 기존 이미지·박스·탐지 목록과 비과적 판단을 함께 표시한다. true는 **비과적 차량**, false는 **비과적으로 분류할 수 없음**으로 표시하며, false가 과적 확정이 아님을 설명한다. `/detect`는 기존 탐지 전용 API로 유지한다.
 
-브라우저 캐시로 이전 JS/CSS와 새 HTML이 섞이지 않도록 정적 파일 URL에 `?v=non-overload-2`를 붙이고 HTML 응답에 `Cache-Control: no-cache`를 지정한다. 이후 JS/CSS 배포 시 index.html의 두 버전 값을 함께 갱신한다. 과거 페이지가 남아 있으면 최초 1회 강력 새로고침 또는 개발자 도구의 Disable cache를 사용한다.
+HTML과 `/static/` 응답에는 `Cache-Control: no-store`를 적용한다. 서버 초기화 시 JS/CSS 내용의 SHA-256으로 버전을 계산해 HTML의 정적 파일 URL에 넣으므로 파일 변경 후 재시작하면 주소도 자동 변경된다. HTML은 서버가 버전 자리를 치환하여 제공하므로 파일을 직접 열지 말고 서버의 `/` 주소로 접속한다.
+
+이 설정은 이미 브라우저에 저장된 과거 HTML을 소급 삭제하지 않는다. 이전 버전에서 업데이트할 때는 서버를 재시작한 후 최초 1회 `http://서버주소:8000/?refresh=cache-fix-1`처럼 새로운 URL로 접속하거나 사이트 캐시를 삭제한다. 새 HTML과 JS/CSS를 받은 뒤에는 서버의 no-store 설정이 적용된다. 이전 코드의 HTML은 캐시 정책이 없었으므로 JS/CSS URL만 변경해도 브라우저가 옛 HTML을 계속 사용하면 변경된 주소에 요청하지 않을 수 있다.
 
 ## GPU 없는 자동화 테스트
 

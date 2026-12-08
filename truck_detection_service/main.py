@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from copy import deepcopy
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -84,9 +85,25 @@ def create_app(config=None, model_factory=load_model):
     app = FastAPI(title="Truck Detection System", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=BASE_DIR / "web"), name="static")
 
+    # Derive asset URLs from content, so developers cannot forget a version bump.
+    web_dir = BASE_DIR / "web"
+    asset_version = hashlib.sha256(
+        (web_dir / "app.js").read_bytes() + (web_dir / "style.css").read_bytes()
+    ).hexdigest()[:16]
+    index_html = (web_dir / "index.html").read_text(encoding="utf-8").replace(
+        "__ASSET_VERSION__", asset_version
+    )
+
+    @app.middleware("http")
+    async def prevent_stale_web_assets(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(BASE_DIR / "web" / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(index_html)
 
     @app.get("/cameras")
     def cameras(request: Request):

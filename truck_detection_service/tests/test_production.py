@@ -1,5 +1,6 @@
 import json
 import base64
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -156,9 +157,18 @@ def test_static_and_schema(config):
         for route in ['/', '/docs','/static/app.js','/static/style.css']:
             assert client.get(route).status_code == 200
         assert 'id="use-truck-region"' in client.get('/').text
-        assert client.get('/').headers['cache-control'] == 'no-cache'
-        assert '/static/app.js?v=non-overload-2' in client.get('/').text
-        assert client.get('/static/app.js?v=non-overload-2').status_code == 200
+        page = client.get('/')
+        assert page.headers['cache-control'] == 'no-store'
+        assert '__ASSET_VERSION__' not in page.text
+        urls = re.findall(r'(\/static\/(?:app.js|style.css)\?v=[a-f0-9]{16})', page.text)
+        assert len(urls) == 2
+        for url in urls + ['/static/app.js', '/static/style.css']:
+            asset = client.get(url)
+            assert asset.status_code == 200
+            assert asset.headers['cache-control'] == 'no-store'
+            cached = client.get(url, headers={'If-None-Match': asset.headers['etag']})
+            assert cached.headers['cache-control'] == 'no-store'
+        assert client.get('/', headers={'If-Modified-Since': 'Wed, 01 Jan 2031 00:00:00 GMT'}).status_code == 200
         schema = client.get('/openapi.json').json()
         assert not any(path.startswith('/test') for path in schema['paths'])
         response = schema['paths']['/is_non_overload']['post']['responses']['200']['content']['application/json']['schema']
