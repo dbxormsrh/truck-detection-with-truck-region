@@ -1,4 +1,5 @@
 import json
+import base64
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,15 +86,20 @@ def test_required_camera(config, image, endpoint, fields):
 
 
 @pytest.mark.parametrize('ids,expected', [([1], True), ([2,4,5], True), ([1,0], False), ([3], False), ([1,3], False), ([0], False), ([], False)])
-def test_boolean_api(config, image, ids, expected, monkeypatch):
+def test_classification_response(config, image, ids, expected):
     model = Model([ids])
-    def forbidden(*args): raise AssertionError('Boolean endpoint must not encode previews')
-    monkeypatch.setattr(detector, 'encode_image', forbidden)
     with TestClient(main.create_app(config, lambda _:model)) as client:
         response = post(client, image, '/is_non_overload', policy='untrusted', production_policy='untrusted')
         assert response.status_code == 200, response.text
-        assert response.json() is expected
-        assert response.text == ('true' if expected else 'false')
+        body = response.json()
+        assert body['is_non_overload'] is expected
+        assert body['detected'] is bool(ids)
+        assert [d['class_id'] for d in body['detections']] == ids
+        assert body['baseline']['detections'] == body['detections']
+        assert body['ic'] is None and body['lane'] is None
+        assert body['redetection'] is None and body['truck_region_image'] is None
+        preview = cv2.imdecode(np.frombuffer(base64.b64decode(body['original_image']), np.uint8), cv2.IMREAD_COLOR)
+        assert preview.shape == image.shape
         schema = client.get('/openapi.json').json()
         ref = schema['paths']['/is_non_overload']['post']['requestBody']['content']['multipart/form-data']['schema']['$ref'].split('/')[-1]
         assert 'policy' not in schema['components']['schemas'][ref]['properties']
@@ -101,20 +107,25 @@ def test_boolean_api(config, image, ids, expected, monkeypatch):
 
 
 @pytest.mark.parametrize('outcomes,expected,count', [([[],[1]],True,2), ([[],[0,1]],False,2), ([[],[]],False,2), ([[0]],False,1), ([[3]],False,1)])
-def test_classification_retry(config, image, outcomes, expected, count, monkeypatch):
+def test_classification_retry(config, image, outcomes, expected, count):
     mask = np.zeros(image.shape[:2], bool); mask[4:20,5:25] = True
     add_mask(config, mask)
     model = Model(outcomes)
-    def forbidden(*args): raise AssertionError('No preview encoding')
-    monkeypatch.setattr(detector, 'encode_image', forbidden)
     with TestClient(main.create_app(config, lambda _:model)) as client:
         response = post(client, image, '/is_non_overload', use_truck_region='true', ic=252, lane=3)
         assert response.status_code == 200, response.text
-        assert response.json() is expected
+        body = response.json()
+        assert body['is_non_overload'] is expected
+        assert body['ic'] == 252 and body['lane'] == 3
+        assert body['redetection_attempted'] is (count == 2)
+        assert [d['class_id'] for d in body['detections']] == outcomes[-1]
     assert len(model.calls) == count
     if count == 2:
         masked = image.copy(); masked[~mask] = 0
         assert np.array_equal(model.calls[1][0], masked)
+        preview = cv2.imdecode(np.frombuffer(base64.b64decode(body['truck_region_image']), np.uint8), cv2.IMREAD_COLOR)
+        assert np.array_equal(preview, masked)
+        assert body['redetection']['detections'] == body['detections']
 
 
 @pytest.mark.parametrize('mask', [np.zeros((24,32), bool), np.ones((24,32), np.uint8), np.ones((24,32,1), bool), np.ones((12,16), bool)])
@@ -145,8 +156,15 @@ def test_static_and_schema(config):
         for route in ['/', '/docs','/static/app.js','/static/style.css']:
             assert client.get(route).status_code == 200
         assert 'id="use-truck-region"' in client.get('/').text
+        assert client.get('/').headers['cache-control'] == 'no-cache'
+        assert '/static/app.js?v=non-overload-2' in client.get('/').text
+        assert client.get('/static/app.js?v=non-overload-2').status_code == 200
         schema = client.get('/openapi.json').json()
         assert not any(path.startswith('/test') for path in schema['paths'])
+        response = schema['paths']['/is_non_overload']['post']['responses']['200']['content']['application/json']['schema']
+        props = schema['components']['schemas'][response['$ref'].split('/')[-1]]['properties']
+        assert props['is_non_overload']['type'] == 'boolean'
+        assert 'baseline' in props and 'original_image' in props
         for path in ['/detect','/is_non_overload']:
             ref = schema['paths'][path]['post']['requestBody']['content']['multipart/form-data']['schema']['$ref'].split('/')[-1]
             body = schema['components']['schemas'][ref]
@@ -170,11 +188,13 @@ def test_local_config_priority(tmp_path, monkeypatch):
     assert main.load_config() == {'source':'local'}
 
 
-def test_core_and_compatibility(config, image):
+def test_core_and_compatibility(config, image, monkeypatch):
     from detector import TruckDetector as LegacyDetector
     assert LegacyDetector is detector.TruckDetector
     model = Model([[5]])
     service = DetectionService(detector.TruckDetector(model, {}), None, create_policy(config))
+    def forbidden(*args): raise AssertionError('Core boolean helper must skip encoding')
+    monkeypatch.setattr(detector, 'encode_image', forbidden)
     assert service.is_non_overload(image) is True
 
 
@@ -202,4 +222,4 @@ def test_policy_configuration_is_snapshotted(config, image):
     app = main.create_app(config, lambda _:Model([[1]]))
     config['non_overload']['policies']['class_based']['required_any_class_ids'] = [2]
     with TestClient(app) as client:
-        assert post(client, image, '/is_non_overload?policy=other', policy='other').json() is True
+        assert post(client, image, '/is_non_overload?policy=other', policy='other').json()['is_non_overload'] is True

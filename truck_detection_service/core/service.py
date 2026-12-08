@@ -68,6 +68,11 @@ class DetectionService:
                 raise ValueError("Image resolution does not match Truck Region.")
         return self.detector.detect(image, mask, include_images=include_images)
 
+    def classify(self, image, use_truck_region=False, ic=None, lane=None, *, include_images=True):
+        """Return detections and classification from the same inference run."""
+        result = self.detect(image, use_truck_region, ic, lane, include_images=include_images)
+        return {**result, "is_non_overload": bool(self.policy.evaluate(result["detections"]))}
+
     def is_non_overload(self, image, use_truck_region=False, ic=None, lane=None):
-        result = self.detect(image, use_truck_region, ic, lane, include_images=False)
-        return bool(self.policy.evaluate(result["detections"]))
+        """Boolean-only core convenience API, without preview encoding."""
+        return self.classify(image, use_truck_region, ic, lane, include_images=False)["is_non_overload"]

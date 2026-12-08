@@ -12,6 +12,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
 if __package__:
     from .core.detector import MaskStore, TruckDetector
@@ -21,6 +22,35 @@ else:
     from core.service import DetectionService, CameraNotFoundError, create_policy, validate_model_classes
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+class Detection(BaseModel):
+    bbox: list[float]
+    class_id: int
+    class_name: str
+    confidence: float
+
+
+class DetectionAttempt(BaseModel):
+    detected: bool
+    detections: list[Detection]
+    inference_time_ms: float
+
+
+class NonOverloadResponse(BaseModel):
+    ic: int | None
+    lane: int | None
+    baseline: DetectionAttempt
+    redetection_attempted: bool
+    truck_region_image: str | None
+    redetection: DetectionAttempt | None
+    detected: bool
+    detections: list[Detection]
+    original_image: str
+    image_width: int
+    image_height: int
+    processing_time_ms: float
+    is_non_overload: bool = Field(description="True: non-overload. False: unclassified, not confirmed overload.")
 
 
 def load_model(path: Path):
@@ -56,7 +86,7 @@ def create_app(config=None, model_factory=load_model):
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(BASE_DIR / "web" / "index.html")
+        return FileResponse(BASE_DIR / "web" / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/cameras")
     def cameras(request: Request):
@@ -92,8 +122,9 @@ def create_app(config=None, model_factory=load_model):
                 service = request.app.state.service
                 try:
                     if classify:
-                        return service.is_non_overload(decoded, use_truck_region, ic, lane)
-                    result = service.detect(decoded, use_truck_region, ic, lane)
+                        result = service.classify(decoded, use_truck_region, ic, lane)
+                    else:
+                        result = service.detect(decoded, use_truck_region, ic, lane)
                 except CameraNotFoundError as exc:
                     raise HTTPException(404, str(exc)) from exc
                 except ValueError as exc:
@@ -114,12 +145,12 @@ def create_app(config=None, model_factory=load_model):
                      lane: str | None = Form(None, json_schema_extra=camera_schema)):
         return await process_request(request, image, use_truck_region, ic, lane, classify=False)
 
-    @app.post("/is_non_overload", response_model=bool)
+    @app.post("/is_non_overload", response_model=NonOverloadResponse)
     async def is_non_overload(request: Request, image: UploadFile = File(...),
                               use_truck_region: bool = Form(False),
                               ic: str | None = Form(None, json_schema_extra=camera_schema),
                               lane: str | None = Form(None, json_schema_extra=camera_schema)):
-        """False means unclassified, not confirmed overload. Policy is server-configured."""
+        """Detection details plus is_non_overload; false means unclassified, not confirmed overload."""
         return await process_request(request, image, use_truck_region, ic, lane, classify=True)
 
     return app

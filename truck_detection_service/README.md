@@ -91,7 +91,7 @@ python main.py
 | Method | 경로 | 결과 |
 |---|---|---|
 | POST | /detect | 기존 구조의 탐지 결과 JSON |
-| POST | /is_non_overload | JSON Boolean true 또는 false |
+| POST | /is_non_overload | 탐지 결과 전체 + `is_non_overload` Boolean |
 | GET | /cameras | `{"cameras":[{"ic":252,"lane":3}]}`; 마스크가 없으면 빈 목록 |
 | GET | /docs | Swagger |
 | GET | / | Web UI |
@@ -112,7 +112,7 @@ OFF에서는 IC/Lane을 잘못된 문자열로 보내도 무시하며 마스크 
 curl http://127.0.0.1:8000/detect -F 'image=@sample.jpg'
 # 선택적 배경 제거 재탐지
 curl http://127.0.0.1:8000/detect -F 'image=@sample.jpg' -F 'use_truck_region=true' -F 'ic=252' -F 'lane=3'
-# 비과적 분류: 응답 본문은 true 또는 false
+# 탐지 상세 결과와 is_non_overload 판단값을 함께 반환
 curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg'
 # 동일한 Truck Region 옵션 사용 가능
 curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg' -F 'use_truck_region=true' -F 'ic=252' -F 'lane=3'
@@ -132,13 +132,39 @@ curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg' -F 'use_truck_
 | image_width, image_height | 디코딩한 원본 크기 |
 | processing_time_ms | 탐지 처리 시간 |
 
-각 detection은 `bbox`(원본 좌표 xyxy), `class_id`, `class_name`, `confidence`를 포함한다. 미리보기 인코딩 전 원본 픽셀로 추론하며 마스크 PNG는 무손실이다. `/is_non_overload`는 미리보기 인코딩을 하지 않는다. 추론 호출은 기존처럼 lock으로 직렬화한다. 측정 시간은 서버 wall time이며 GPU 커널 시간만을 뜻하지 않는다.
+`/is_non_overload`는 위 `/detect`의 모든 필드를 포함하고 최상위 `is_non_overload` Boolean을 추가한다. 예를 들어 `detected: true`, `is_non_overload: false`이면 객체는 탐지했지만 비과적으로 분류하지 못했다는 뜻이다. 탐지와 판단은 동일한 최종 탐지 결과를 사용하며 별도로 두 번 추론하지 않는다(Truck Region 재탐지는 기존 조건에 따라 수행).
+
+응답 구조 예시(이미지 Base64 값은 생략 표기):
+
+```json
+{
+  "ic": null,
+  "lane": null,
+  "baseline": {"detected": false, "detections": [], "inference_time_ms": 12.3},
+  "redetection_attempted": false,
+  "truck_region_image": null,
+  "redetection": null,
+  "detected": false,
+  "detections": [],
+  "original_image": "<JPEG Base64>",
+  "image_width": 1920,
+  "image_height": 1080,
+  "processing_time_ms": 15.2,
+  "is_non_overload": false
+}
+```
+
+각 detection은 `bbox`(원본 좌표 xyxy), `class_id`, `class_name`, `confidence`를 포함한다. 미리보기 인코딩 전 원본 픽셀로 추론하며 마스크 PNG는 무손실이다. 두 API 모두 웹 표시용 미리보기를 포함한다. 공통 core의 Boolean 전용 `DetectionService.is_non_overload()`는 이미지 인코딩을 생략하는 편의 함수로 유지한다. 추론 호출은 기존처럼 lock으로 직렬화한다. 측정 시간은 서버 wall time이며 GPU 커널 시간만을 뜻하지 않는다.
 
 오류: 잘못된/빈 이미지 400, 알 수 없는 IC-Lane 404, 업로드/픽셀 제한 초과 413, 필수 입력 누락/잘못된 Boolean·카메라·마스크·해상도 422.
 
 ## Web UI
 
 Truck Region 체크박스 기본값은 OFF다. OFF에서는 IC/Lane 선택이 비활성화되고 마스크가 없어도 탐지할 수 있다. ON에서는 카메라 선택을 활성화한다. 재탐지한 경우에만 배경 제거 및 재탐지 카드를 표시한다. 마스크 목록 조회가 실패해도 기본 탐지는 사용할 수 있다.
+
+웹의 **탐지 및 비과적 판단** 버튼은 `/is_non_overload`에 한 번 요청하여 기존 이미지·박스·탐지 목록과 비과적 판단을 함께 표시한다. true는 **비과적 차량**, false는 **비과적으로 분류할 수 없음**으로 표시하며, false가 과적 확정이 아님을 설명한다. `/detect`는 기존 탐지 전용 API로 유지한다.
+
+브라우저 캐시로 이전 JS/CSS와 새 HTML이 섞이지 않도록 정적 파일 URL에 `?v=non-overload-2`를 붙이고 HTML 응답에 `Cache-Control: no-cache`를 지정한다. 이후 JS/CSS 배포 시 index.html의 두 버전 값을 함께 갱신한다. 과거 페이지가 남아 있으면 최초 1회 강력 새로고침 또는 개발자 도구의 Disable cache를 사용한다.
 
 ## GPU 없는 자동화 테스트
 
@@ -156,6 +182,8 @@ Mock Model, 생성 이미지와 임시 마스크로 선택적 재탐지, 정확�
 실제 가중치와 CCTV의 정확도, 실제 모델 names, CUDA 실행 및 성능은 운영 환경에서 별도로 확인해야 한다.
 
 ## 이전 버전에서 변경된 점
+
+- `/is_non_overload` HTTP 응답은 Boolean 단독에서 **탐지 결과 + is_non_overload 필드가 있는 객체**로 변경되었다. 기존 클라이언트는 응답 전체 대신 `response.is_non_overload`를 읽어야 한다. 웹은 새 응답 구조로 갱신했다.
 
 - 기존 요청에 `use_truck_region=true`를 추가해야 이전 재탐지 동작을 유지한다. 생략하면 원본 탐지만 한다.
 - IC/Lane은 선택값이며 비활성화 시 응답에는 null을 반환한다.
