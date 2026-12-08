@@ -33,14 +33,16 @@ The final region is saved as a Boolean mask (`truck_region.npy`) at the original
 
 ### 2. Truck Detection and Selective Re-Detection
 
-The detection service receives an image and its IC-Lane identifier. The same YOLO model is used for the initial detection and, when required, re-detection.
+The detection service receives an image and an optional `use_truck_region` flag (default `false`). IC and Lane are required only when that flag is enabled. The same YOLO model is used for the initial detection and, when required, re-detection.
 
 ```mermaid
 flowchart TD
-    A[Input CCTV image and IC-Lane] --> B[Baseline detection]
+    A[Input CCTV image] --> B[Baseline detection]
     B --> C{Detection successful?}
     C -->|Yes| G[Return final detection result]
-    C -->|No| D[Apply IC-Lane Truck Region mask]
+    C -->|No| H{Truck Region enabled?}
+    H -->|No| G
+    H -->|Yes| D[Apply IC-Lane Truck Region mask]
     D --> E[Background removal]
     E --> F[Re-detection using the same model]
     F --> G
@@ -50,7 +52,9 @@ The mask preserves pixels inside the Truck Region and sets pixels outside it to 
 
 ## Web Demonstration
 
-A browser-based interface communicates with a FastAPI server through a REST API. Users upload a CCTV image, select the corresponding IC and lane, and request truck detection.
+A browser-based interface communicates with a FastAPI server through a REST API. Users upload a CCTV image and request detection and non-overload classification.
+
+The current UI makes IC/Lane selection optional: enable **Use Truck Region** to use a mask, or leave it off for original-image detection. **탐지 및 비과적 판단** calls `/is_non_overload` once and displays both detection details and the non-overload decision. The screenshots below show an earlier UI version.
 
 ### Image Input
 
@@ -62,7 +66,9 @@ A browser-based interface communicates with a FastAPI server through a REST API.
 
 The example above shows a successful baseline detection. Since objects were detected during the first inference, re-detection was not required.
 
-When baseline detection fails, the interface additionally displays the background-removed Truck Region image and the re-detection result, whether or not the second inference succeeds. Detection status, bounding boxes and measured inference times are provided for comparison.
+When Truck Region is enabled and baseline detection fails, the interface additionally displays the background-removed Truck Region image and the re-detection result, whether or not the second inference succeeds. Detection status, bounding boxes and measured inference times are provided for comparison.
+
+The default policy returns `is_non_overload: true` only when a non-van vehicle (class 1, 2, 4 or 5) is detected and neither cargo (0) nor a van (3) is detected. `false` means the vehicle cannot be classified as non-overload; it does not confirm overload. The policy uses the final detection result and is selected by server configuration, not by the request.
 
 The screenshots are illustrative examples of the running service; they do not establish an aggregate detection rate or a performance improvement.
 
@@ -80,14 +86,15 @@ The screenshots are illustrative examples of the running service; they do not es
 ├── truck_detection_service/
 │   ├── main.py
 │   ├── detector.py
+│   ├── core/                  # Shared detector, service and policy strategies
 │   ├── config.json
 │   ├── requirements.txt
+│   ├── requirements-test.txt  # Mock tests without PyTorch/Ultralytics
 │   ├── web/
 │   └── tests/
 ├── examples/
-│   ├── 1.webp
-│   └── 2.webp
-├── .gitignore
+│   ├── 1.png
+│   └── 2.png
 └── README.md
 ```
 
@@ -105,7 +112,9 @@ The screenshots are illustrative examples of the running service; they do not es
 - Compatible YOLO model weights
 - A configured PyTorch/CUDA environment if GPU inference is required
 
-### Step 1. Generate Truck Regions
+### Step 1. Generate Truck Regions (optional)
+
+Skip this step for original-image detection without Truck Region masks.
 
 From the repository root:
 
@@ -149,15 +158,15 @@ Copy `config.json` to `config.local.json` and update the local configuration:
 | `inference.iou` | IoU threshold |
 | `inference.imgsz` | Model input image size |
 
-Keep all other configuration fields unless a change is required. The server loads the model and masks at startup.
+Keep all other configuration fields, including `model_classes` and `non_overload`. An existing `config.local.json` replaces the entire default configuration rather than merging with it, so older local files need these new fields. The server loads the model and validates its class names at startup; masks are loaded and validated only when requested. Missing masks do not prevent original-image detection.
 
 ```bash
 python main.py
 ```
 
-Open **http://127.0.0.1:8000** in a browser. Select an image and its matching IC-Lane, then click **Detect Truck**.
+Open **http://127.0.0.1:8000** in a browser. Select an image and click **탐지 및 비과적 판단**. To enable selective re-detection, check **Use Truck Region** and select the matching IC-Lane.
 
-The input image must match the camera view and resolution used to generate its mask. By default, any returned detection is considered successful; eligible object classes can be restricted using `inference.classes` according to the model's class IDs.
+When using a mask, the input image must match its camera view and resolution. Any returned detection counts as baseline success. Keep `inference.classes` as `null`, or include every class needed by the configured policy; the default policy requires classes 0–5. Excluding cargo or van detections would invalidate the decision and is rejected at startup.
 
 ## REST API
 
@@ -166,6 +175,7 @@ The input image must match the camera view and resolution used to generate its m
 | GET | `/` | Web demonstration |
 | GET | `/cameras` | Available IC-Lane combinations |
 | POST | `/detect` | Detection and selective re-detection |
+| POST | `/is_non_overload` | Full detection response plus `is_non_overload` Boolean |
 | GET | `/docs` | Interactive Swagger API documentation |
 
 Example request (replace the image path and IC-Lane with your own values):
@@ -173,11 +183,28 @@ Example request (replace the image path and IC-Lane with your own values):
 ```bash
 curl -X POST http://127.0.0.1:8000/detect \
   -F "image=@sample.jpg" \
+  -F "use_truck_region=true" \
   -F "ic=1" \
   -F "lane=1"
 ```
 
 The JSON response includes baseline detections, re-detection status, the background-removed image when applicable, final detections and processing time. See the [service documentation](truck_detection_service/README.md) for the complete response schema and error handling.
+
+For original-image detection and classification, no camera identifiers are needed:
+
+```bash
+curl http://127.0.0.1:8000/is_non_overload -F "image=@sample.jpg"
+```
+
+`/is_non_overload` includes detection, optional re-detection and classification in a single request. Its response is now an object containing all `/detect` fields plus `is_non_overload`, rather than a standalone Boolean. `/cameras` lists mask-backed IC-Lane choices; it does not connect to cameras or stream CCTV.
+
+## Updates, Verification and Browser Cache
+
+See the [service README](truck_detection_service/README.md) for branch/main update commands, server restart instructions, Mock tests and manual verification results. Merging a GitHub PR does not automatically update or restart a running server.
+
+The service sends `Cache-Control: no-store` for HTML and static assets and derives asset URL versions from JS/CSS content. If a previous UI remains after an update, open the original address in Chrome, open DevTools, then right-click Reload and select **Empty Cache and Hard Reload** once. A temporary `?refresh=...` URL can diagnose old HTML caching, but need not be added on every visit.
+
+The separate Test Server remains future work; the production server does not expose request-level policy selection.
 
 ## Technologies
 
@@ -191,7 +218,7 @@ The JSON response includes baseline detections, re-detection status, the backgro
 
 ## Data Availability and Limitations
 
-- Original CCTV datasets, trained model weights, generated camera-specific masks and local configuration files are not distributed with this repository.
+- Original CCTV datasets, trained model weights and local configuration files are not distributed with this repository. Sample generator outputs are included; generate or supply masks matching the actual deployment cameras when using Truck Region.
 - Truck Regions are camera-specific and need to be regenerated if the camera viewpoint changes.
 - Selective re-detection provides an additional opportunity for detection, but does not guarantee that missed trucks will be detected.
 - The web application is intended for research demonstration in a local or restricted network, not unrestricted public deployment. Use appropriate authentication and HTTPS before any external deployment involving actual CCTV images.

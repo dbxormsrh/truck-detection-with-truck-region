@@ -98,6 +98,8 @@ python main.py
 
 두 POST API는 동일한 `multipart/form-data`를 받는다.
 
+`/cameras`는 `mask_root` 아래 마스크 파일이 있는 IC·Lane을 웹 선택 목록에 제공한다. 실제 카메라에 접속하거나 CCTV 영상을 수신하는 API가 아니다. `/is_non_overload`에는 탐지가 포함되어 있으므로 `/detect`를 먼저 호출할 필요가 없다. Swagger에서는 `/docs` → `/is_non_overload` → **Try it out** → 이미지 선택 → **Execute** 순서로 확인한다.
+
 | 필드 | 타입 | 기본값 | 필수 조건 |
 |---|---|---|---|
 | image | File | 없음 | 항상 |
@@ -168,6 +170,41 @@ HTML과 `/static/` 응답에는 `Cache-Control: no-store`를 적용한다. 서�
 
 이 설정은 이미 브라우저에 저장된 과거 HTML을 소급 삭제하지 않는다. 이전 버전에서 업데이트할 때는 서버를 재시작한 후 최초 1회 `http://서버주소:8000/?refresh=cache-fix-1`처럼 새로운 URL로 접속하거나 사이트 캐시를 삭제한다. 새 HTML과 JS/CSS를 받은 뒤에는 서버의 no-store 설정이 적용된다. 이전 코드의 HTML은 캐시 정책이 없었으므로 JS/CSS URL만 변경해도 브라우저가 옛 HTML을 계속 사용하면 변경된 주소에 요청하지 않을 수 있다.
 
+Chrome에서 기존 주소의 화면만 오래된 상태라면 다음 절차로 한 번 갱신한다.
+
+1. 쿼리 문자열을 붙이지 않은 기존 주소를 연다.
+2. F12로 개발자 도구를 연다.
+3. 새로고침 버튼을 우클릭하고 **캐시 비우기 및 강력 새로고침**을 선택한다.
+4. 개발자 도구를 닫고 기존 주소로 다시 접속한다.
+
+`?refresh=...`를 매번 붙일 필요는 없다. 시크릿 창이나 새 URL에서만 정상이라면 기존 주소의 캐시를 확인한다. 새 창에서도 이전 UI라면 실행 중인 서버의 폴더·포트·커밋을 확인한다.
+
+## 서버 코드 업데이트
+
+아래는 Linux 서버 기준이며, 저장소 루트 또는 `truck_detection_service/` 안에서 Git 명령을 실행할 수 있다. 먼저 `git status`로 서버에서 수정한 파일이 있는지 확인하고 보존한다. 기존 `config.local.json`과 모델·마스크 경로를 덮어쓰지 않는다.
+
+PR 병합 전 작업 브랜치를 테스트하는 경우:
+
+```bash
+git status
+git switch feature/production-non-overload
+git pull --ff-only origin feature/production-non-overload
+```
+
+GitHub PR을 `main`으로 병합한 뒤 서버도 `main`을 사용하려는 경우:
+
+```bash
+git status
+git fetch origin
+git switch main
+git pull --ff-only origin main
+git log -1 --oneline
+```
+
+GitHub의 Merge는 코드만 합치며 실행 중인 서버를 자동으로 갱신하지 않는다. 코드를 받은 다음 실행 중인 `python main.py`를 Ctrl+C로 종료하고, 기존 YOLO 가상환경에서 서비스 폴더의 `python main.py`를 다시 실행한다. 프로세스 관리자를 사용한다면 해당 서비스의 재시작 절차를 따른다. 설정이나 웹 파일 변경도 재시작 후 반영한다.
+
+`untracked working tree files would be overwritten` 오류가 나오면 기존 테스트 파일을 삭제하거나 강제로 전환하지 말고, 별도 폴더에 해당 브랜치를 clone하여 기존 데이터를 보존한다. 새 폴더의 config를 기준으로 모델·마스크 경로를 설정한다.
+
 ## GPU 없는 자동화 테스트
 
 별도 가상 환경에서 테스트 의존성만 설치한다. PyTorch, Ultralytics, CUDA, 실제 가중치가 필요하지 않다. 운영 requirements를 설치하지 않아도 된다.
@@ -181,7 +218,14 @@ node --test tests/test_web.cjs
 
 Mock Model, 생성 이미지와 임시 마스크로 선택적 재탐지, 정확한 배경 제거 픽셀, 응답 호환성, 정책별 결과, 입력 검증, 설정 오류, 모델 이름 불일치, 정적 리소스를 검증한다. JS 테스트는 최소 DOM 모형으로 OFF/ON·마스크 부재·요청 전송·재탐지 카드 분기를 검증한다. 실제 브라우저 시각 검증이나 실제 YOLO 추론 검증을 대체하지 않는다.
 
-실제 가중치와 CCTV의 정확도, 실제 모델 names, CUDA 실행 및 성능은 운영 환경에서 별도로 확인해야 한다.
+### 검증 기록과 범위
+
+- 비과적 상세 응답·웹 표시 변경 당시 Mock 기반 Python 테스트 81개와 UI 동작 테스트 4개가 통과했다.
+- 캐시 보완 후 캐시·정책 단위 테스트 43개와 UI 동작 테스트 4개가 통과했다. 이 단계에서 전체 API 테스트를 재실행한 것은 아니다.
+- 사용자가 원격 서버에서 웹 접속, 실제 모델의 화물차 탐지, 비과적 결과 표시 및 Swagger 응답을 수동 확인했다. 기존 주소의 화면 캐시는 Chrome의 캐시 비우기 및 강력 새로고침으로 해결됨을 확인했다.
+- 수동 확인은 기능 동작 확인이며, 모든 조건 조합에 대한 실제 모델 검증이나 탐지 정확도·과적 판별 정확도·GPU 성능 측정 결과를 뜻하지 않는다. 이러한 정량 평가와 실제 데이터의 전체 회귀 검증은 별도 수행한다.
+
+배포 후에는 Truck Region OFF/ON, 최초 미탐지 시 재탐지, 탐지 클래스와 판단값의 일치, true 결과 다음 false 결과를 요청할 때 화면 갱신을 확인한다. 클래스 0 또는 3을 포함하거나 미탐지일 때 false인지 확인하며, 사진의 육안 내용이 아니라 실제 탐지된 클래스와 비교한다.
 
 ## 이전 버전에서 변경된 점
 
