@@ -24,6 +24,158 @@ truck_detection_service/
 └── tests/                  # 탐지, 판단 정책, API 테스트
 ```
 
+## 시스템 아키텍처
+
+### Class Diagram
+
+애플리케이션을 구성하는 모듈 및 클래스의 구조와 관계를 나타낸다.
+각 구성 요소의 경로는 `truck_detection_service/`를 기준으로 한다.
+
+`main.py`는 별도의 Controller 클래스가 아닌 FastAPI 기반의 Controller 모듈이며, 나머지 구성 요소는 실제 구현된 클래스이다.
+
+```mermaid
+classDiagram
+    direction TB
+
+    class Controller["main.py : Controller"] {
+        <<module>>
+        +create_app()
+        +detect()
+        +is_non_overload()
+        +process_request()
+    }
+
+    class DetectionService["core/service.py : DetectionService"] {
+        +detector
+        +masks
+        +policy
+        +detect(image, use_truck_region, ic, lane)
+        +classify(image, use_truck_region, ic, lane)
+        +is_non_overload(image, use_truck_region, ic, lane)
+    }
+
+    class TruckDetector["core/detector.py : TruckDetector"] {
+        +model
+        +inference
+        +infer(image)
+        +detect(image, truck_region)
+    }
+
+    class MaskStore["core/detector.py : MaskStore"] {
+        +masks
+        +paths
+        +cameras()
+        +get(ic, lane)
+    }
+
+    class NonOverloadPolicy["core/policies/base.py : NonOverloadPolicy"] {
+        <<abstract>>
+        +required_class_ids
+        +evaluate(detections) bool
+    }
+
+    class ClassBasedPolicy["core/policies/class_based.py : ClassBasedPolicy"] {
+        +required
+        +excluded
+        +evaluate(detections) bool
+    }
+
+    class PolicyRegistry["core/policies/registry.py : PolicyRegistry"] {
+        -_policies
+        +register(name, policy_type)
+        +names()
+        +create(name, config)
+    }
+
+    Controller ..> DetectionService
+    Controller ..> TruckDetector : creates
+    Controller ..> MaskStore : creates
+
+    DetectionService --> TruckDetector
+    DetectionService --> MaskStore
+    DetectionService --> NonOverloadPolicy
+
+    NonOverloadPolicy <|-- ClassBasedPolicy
+    PolicyRegistry ..> NonOverloadPolicy : validates
+    PolicyRegistry ..> ClassBasedPolicy : creates
+```
+
+| 구성 요소 | 역할 |
+|---|---|
+| Controller | HTTP 요청 수신, 입력 검증 및 응답 반환 |
+| DetectionService | 객체 탐지 및 비과적 판단 처리 흐름 관리 |
+| TruckDetector | YOLO 기반 객체 탐지 및 선택적 재탐지 |
+| MaskStore | IC·Lane별 Truck Region 마스크 조회 및 관리 |
+| NonOverloadPolicy | 비과적 판단 정책을 정의하는 추상 클래스 |
+| ClassBasedPolicy | 탐지 클래스 기반 비과적 판단 |
+| PolicyRegistry | 비과적 판단 정책 등록 및 객체 생성 |
+
+객체 탐지 로직과 비과적 판단 정책을 분리하여, 판단 기준이 변경되더라도 객체 탐지 로직의 수정 없이 정책을 변경하거나 확장할 수 있도록 구성한다.
+
+### Sequence Diagram
+
+비과적 판단 API(`POST /is_non_overload`) 요청에 대한 정상 처리 흐름을 나타낸다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+
+    actor Client
+    participant C as main.py : Controller
+    participant S as core/service.py : DetectionService
+    participant MS as core/detector.py : MaskStore
+    participant D as core/detector.py : TruckDetector
+    participant M as YOLO Model
+    participant P as core/policies/class_based.py : ClassBasedPolicy
+
+    Client->>C: POST /is_non_overload
+    C->>C: process_request()
+    Note right of C: 입력 검증 및 이미지 디코딩
+
+    C->>S: classify(image, use_truck_region, ic, lane)
+    S->>S: detect(image, use_truck_region, ic, lane)
+
+    opt use_truck_region == True
+        S->>MS: get(ic, lane)
+        MS-->>S: Truck Region Mask
+        S->>S: 마스크 유효성 검증
+    end
+
+    S->>D: detect(image, truck_region)
+    D->>D: infer(image)
+    D->>M: predict(image)
+    M-->>D: Baseline Results
+
+    opt 탐지 객체 없음 AND Truck Region 존재
+        D->>D: subtract_background(image, truck_region)
+        D->>D: infer(masked_image)
+        D->>M: predict(masked_image)
+        M-->>D: Redetection Results
+    end
+
+    D-->>S: Final Detection Results
+
+    S->>P: evaluate(detections)
+    P->>P: 탐지 클래스 확인
+    P->>P: 비과적 판단 정책 적용
+    P-->>S: Boolean
+
+    S-->>C: Detection Results + is_non_overload
+    C-->>Client: JSON Response
+```
+
+1. Controller에서 API 요청을 수신하고 입력 데이터 검증 및 이미지 디코딩을 수행한다.
+2. DetectionService에서 객체 탐지 및 비과적 판단 과정을 수행한다.
+3. Truck Region 사용이 활성화된 경우 MaskStore에서 해당 IC·Lane의 마스크를 조회한다.
+4. TruckDetector에서 원본 이미지에 대한 객체 탐지를 수행한다.
+5. 최초 탐지에서 객체가 검출되지 않고 Truck Region이 존재하는 경우, 배경 제거 후 재탐지를 수행한다.
+6. 최종 탐지 결과에 비과적 판단 정책을 적용한다.
+7. 객체 탐지 상세 결과와 비과적 판단 결과를 JSON 형태로 반환한다.
+
+PolicyRegistry는 서버 초기화 과정에서 정책 객체를 생성하므로 요청 처리 흐름에서는 제외하였다.
+`subtract_background()`는 독립 함수이나 가독성을 위해 TruckDetector 내부 호출로 표현하였다.
+서버 초기화 및 예외 처리 과정은 생략하였다.
+
 ## 설치 및 실행
 
 Python 3.10 이상과 클래스 정의에 맞는 YOLO 가중치가 필요하다. 아래 명령은 `truck_detection_service/`에서 실행한다. 기존 YOLO 환경을 사용한다면 가상환경 생성은 생략할 수 있다.
@@ -162,10 +314,13 @@ Truck Region을 사용하지 않으면 마스크는 필요하지 않다. 사용�
 ```bash
 # 기본: 원본만 탐지
 curl http://127.0.0.1:8000/detect -F 'image=@sample.jpg'
+
 # 선택적 배경 제거 재탐지
 curl http://127.0.0.1:8000/detect -F 'image=@sample.jpg' -F 'use_truck_region=true' -F 'ic=252' -F 'lane=3'
+
 # 탐지 상세 결과와 is_non_overload 판단값을 함께 반환
 curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg'
+
 # 동일한 Truck Region 옵션 사용 가능
 curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg' -F 'use_truck_region=true' -F 'ic=252' -F 'lane=3'
 ```
@@ -192,7 +347,11 @@ curl http://127.0.0.1:8000/is_non_overload -F 'image=@sample.jpg' -F 'use_truck_
 {
   "ic": null,
   "lane": null,
-  "baseline": {"detected": false, "detections": [], "inference_time_ms": 12.3},
+  "baseline": {
+    "detected": false,
+    "detections": [],
+    "inference_time_ms": 12.3
+  },
   "redetection_attempted": false,
   "truck_region_image": null,
   "redetection": null,
